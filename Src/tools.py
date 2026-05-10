@@ -1,0 +1,112 @@
+import requests
+import ast
+import operator
+import re
+# from config import OPENWEATHER_API_KEY, EXCHANGE_RATE_API_KEY
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
+EXCHANGE_RATE_API_KEY = os.getenv("EXCHANGE_RATE_API_KEY")
+
+
+def _sanitize_city_raw(city: str) -> str:
+    """Basic city sanitizer:
+    - Trim whitespace
+    - Remove surrounding punctuation like braces, commas, quotes
+    - Keep reasonable characters (letters, spaces, hyphens, apostrophes)
+    - Collapse multiple spaces
+    """
+    if not city:
+        return city
+    # Remove surrounding punctuation
+    city = city.strip()
+    city = city.strip("{}[],\"'`")
+
+    # Extract letter-like tokens (Latin letters, spaces, hyphen, apostrophe)
+    tokens = re.findall(r"[A-Za-z\- '\u00C0-\u017F]+", city)
+    if not tokens:
+        # fallback to removing only obvious trailing punctuation
+        city = re.sub(r"[{}\[\],]+$", "", city).strip()
+        return city
+    clean = " ".join(tokens).strip()
+    # Collapse multiple spaces
+    clean = re.sub(r"\s+", " ", clean)
+    return clean
+
+
+def getWeather(city: str) -> str:
+    print("getWeather called with city: " + str(city))
+    if not OPENWEATHER_API_KEY:
+        return "Error: OPENWEATHER_API_KEY is not set."
+
+    # sanitize city to avoid characters that break the API endpoint (e.g., trailing commas/braces)
+    clean_city = _sanitize_city_raw(city)
+    print("getWeather sanitized city -> '" + clean_city + "'")
+
+    url = "https://api.openweathermap.org/data/2.5/weather"
+    params = {
+        'q': clean_city,
+        'appid': OPENWEATHER_API_KEY,
+        'units': 'metric'
+    }
+    try:
+        response = requests.get(url, params=params, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            temp = data['main']['temp']
+            desc = data['weather'][0]['description']
+            return f"The weather in {clean_city} is {desc} with a temperature of {temp}°C."
+        elif response.status_code == 404:
+            return f"Could not fetch weather for {clean_city}. HTTP Status: 404 (city not found)"
+        else:
+            return f"Could not fetch weather for {clean_city}. HTTP Status: {response.status_code}"
+    except Exception as e:
+        return f"Error fetching weather: {e}"
+
+
+def calculateMath(expression: str) -> str:
+    print("calculateMath called with expression: " + expression)
+    try:
+        allowed_operators = {
+            ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+            ast.Div: operator.truediv, ast.Pow: operator.pow, ast.BitXor: operator.xor,
+            ast.USub: operator.neg
+        }
+
+        def _eval(node):
+            if isinstance(node, ast.Constant):
+                return node.value
+            elif isinstance(node, ast.BinOp):
+                return allowed_operators[type(node.op)](_eval(node.left), _eval(node.right))
+            elif isinstance(node, ast.UnaryOp):
+                return allowed_operators[type(node.op)](_eval(node.operand))
+            else:
+                raise TypeError(f"Unsupported math operation: {type(node).__name__}")
+
+        result = _eval(ast.parse(expression, mode='eval').body)
+        return str(result)
+    except Exception as e:
+        return f"Error calculating math expression: {e}"
+
+
+def getExchangeRate(currencyCode: str) -> str:
+    print("getExchangeRate called with currencyCode: " + currencyCode)
+    if not EXCHANGE_RATE_API_KEY:
+        return "Error: EXCHANGE_RATE_API_KEY is not set."
+
+    url = f"https://v6.exchangerate-api.com/v6/{EXCHANGE_RATE_API_KEY}/latest/{currencyCode.upper()}"
+    try:
+        response = requests.get(url)
+        if response.status_code == 200:
+            data = response.json()
+            if 'conversion_rates' in data and 'ILS' in data['conversion_rates']:
+                rate = data['conversion_rates']['ILS']
+                return f"1 {currencyCode.upper()} is equal to {rate} ILS."
+            else:
+                return f"Could not find exchange rate to ILS for {currencyCode.upper()}."
+        else:
+            return f"Could not fetch exchange rate. HTTP Status: {response.status_code}"
+    except Exception as e:
+        return f"Error fetching exchange rate: {e}"
